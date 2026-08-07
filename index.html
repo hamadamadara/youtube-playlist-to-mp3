@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>Playlist → MP3</title>
+  <style>
+    :root {
+      --bg: #0f1115; --card: #1a1d24; --card-sel: #23303a;
+      --border: #2a2e37; --border-sel: #ff4d4d;
+      --text: #e6e8eb; --muted: #9aa0aa;
+      --accent: #ff4d4d; --accent-hover: #ff6666; --ok: #34d399;
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0 auto; max-width: 900px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding: 20px 14px calc(200px + var(--safe-b));
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 2px; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: .88rem; }
+
+    .searchbar { display: flex; gap: 8px; }
+    input[type="text"] {
+      flex: 1; min-width: 0; padding: 13px 14px; border-radius: 11px;
+      border: 1px solid var(--border); background: #12141a; color: var(--text);
+      font-size: 16px;
+    }
+    input[type="text"]:focus { outline: none; border-color: var(--accent); }
+    .btn {
+      border: none; border-radius: 11px; cursor: pointer;
+      font-size: 1rem; font-weight: 600; color: #fff;
+      background: var(--accent); padding: 13px 18px;
+      transition: background .15s; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 9px 14px; font-size: .85rem; }
+    .btn.ghost:hover:not(:disabled) { background: #12141a; color: var(--text); }
+
+    .status { margin-top: 14px; font-size: .9rem; min-height: 20px; color: var(--muted); }
+    .status.error { color: var(--accent); }
+    .status.ok { color: var(--ok); }
+
+    .toolbar { display: none; align-items: center; gap: 10px; flex-wrap: wrap; margin: 20px 0 12px; }
+    .toolbar.show { display: flex; }
+    .toolbar .ptitle { font-weight: 600; flex: 1 1 100%; margin-bottom: 2px; }
+    .toolbar .count { color: var(--muted); font-size: .85rem; margin-left: auto; }
+    select { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: #12141a; color: var(--text); font-size: .9rem; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+    .vcard {
+      position: relative; background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; overflow: hidden; cursor: pointer; user-select: none;
+      transition: border-color .12s, transform .06s;
+    }
+    .vcard:active { transform: scale(.98); }
+    .vcard.sel { border-color: var(--border-sel); background: var(--card-sel); }
+    .thumb-wrap { position: relative; aspect-ratio: 16 / 9; background: #000; }
+    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.8); color: #fff; font-size: .72rem; padding: 1px 5px; border-radius: 4px; }
+    .check {
+      position: absolute; top: 8px; left: 8px; width: 26px; height: 26px;
+      border-radius: 7px; background: rgba(0,0,0,.55); border: 2px solid #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 16px; color: #fff; line-height: 1;
+    }
+    .vcard.sel .check { background: var(--accent); border-color: var(--accent); }
+    .vtitle {
+      font-size: .82rem; line-height: 1.3; padding: 9px 10px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+
+    /* Sticky bottom area: controls + live progress panel */
+    .dock {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      background: rgba(15,17,21,.97); backdrop-filter: blur(8px);
+      border-top: 1px solid var(--border);
+      padding: 12px 14px calc(12px + var(--safe-b)); display: none;
+    }
+    .dock.show { display: block; }
+    .dock .inner { max-width: 900px; margin-inline: auto; }
+    .dock .controls { display: flex; gap: 10px; align-items: center; }
+    .dock .controls .btn { flex: 1; }
+
+    /* Progress panel (the "cmd window" mirror) */
+    .panel { display: none; margin-bottom: 10px; }
+    .panel.show { display: block; }
+    .bar { height: 8px; border-radius: 6px; background: var(--border); overflow: hidden; margin-bottom: 8px; }
+    .bar > i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width .2s; }
+    .log {
+      height: 120px; overflow-y: auto; background: #0b0d11;
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 8px 10px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: .76rem; line-height: 1.45; color: #c7ccd4; white-space: pre-wrap; word-break: break-word;
+    }
+    .log .err { color: #ff8080; }
+    .log .warn { color: #f0c674; }
+    .log .ok { color: var(--ok); }
+    .panel .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: .8rem; color: var(--muted); }
+
+    .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-right: 8px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .foot { color: var(--muted); font-size: .76rem; margin-top: 26px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Playlist → MP3</h1>
+  <p class="sub">Paste a playlist URL, pick the videos you want, download as a ZIP.</p>
+
+  <div class="searchbar">
+    <input id="url" type="text" inputmode="url" placeholder="YouTube playlist URL…" autocomplete="off" />
+    <button id="load" class="btn">Load</button>
+  </div>
+  <div id="status" class="status"></div>
+
+  <div id="toolbar" class="toolbar">
+    <div class="ptitle" id="ptitle"></div>
+    <button id="selAll" class="btn ghost">Select all</button>
+    <button id="selNone" class="btn ghost">Clear</button>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div id="grid" class="grid"></div>
+
+  <p class="foot">
+    Runs locally via yt-dlp + ffmpeg. Only download content you own or that is
+    licensed for reuse — downloading copyrighted material may violate YouTube's
+    Terms of Service and copyright law.
+  </p>
+
+  <div id="dock" class="dock">
+    <div class="inner">
+      <div id="panel" class="panel">
+        <div class="head">
+          <span id="phase">Working…</span>
+          <button id="hideLog" class="btn ghost" style="padding:4px 10px;">Hide</button>
+        </div>
+        <div class="bar"><i id="barFill"></i></div>
+        <div id="log" class="log"></div>
+        <a id="saveBtn" class="btn" href="#" style="display:none; text-align:center; text-decoration:none; margin-top:8px;">⬇ Save file</a>
+      </div>
+      <div class="controls">
+        <select id="bitrate" aria-label="Quality">
+          <option value="128">128 kbps</option>
+          <option value="192" selected>192 kbps</option>
+          <option value="256">256 kbps</option>
+          <option value="320">320 kbps</option>
+        </select>
+        <button id="download" class="btn">Download selected</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const urlEl = $("url"), loadBtn = $("load"), statusEl = $("status");
+    const gridEl = $("grid"), toolbar = $("toolbar"), dock = $("dock");
+    const countEl = $("count"), ptitleEl = $("ptitle"), dlBtn = $("download");
+    const panel = $("panel"), logEl = $("log"), barFill = $("barFill"), phaseEl = $("phase");
+    const saveBtn = $("saveBtn");
+
+    let videos = [];
+    let playlistTitle = "";   // name of the loaded playlist (used for the ZIP filename)
+    const selected = new Set();
+    let es = null;            // EventSource
+    let lastObjUrl = null;    // object URL of the last finished file (for the Save button)
+
+    function setStatus(msg, kind = "") { statusEl.className = "status " + kind; statusEl.innerHTML = msg; }
+    function fmtDur(s) {
+      if (s == null) return "";
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+      const mm = h ? String(m).padStart(2, "0") : m;
+      return (h ? h + ":" : "") + mm + ":" + String(sec).padStart(2, "0");
+    }
+    function updateCount() {
+      countEl.textContent = `${selected.size} of ${videos.length} selected`;
+      dlBtn.disabled = selected.size === 0;
+      dock.classList.toggle("show", videos.length > 0);
+    }
+    function logLine(text, cls = "") {
+      const line = document.createElement("div");
+      if (cls) line.className = cls;
+      line.textContent = text;
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    loadBtn.addEventListener("click", loadPlaylist);
+    urlEl.addEventListener("keydown", (e) => { if (e.key === "Enter") loadPlaylist(); });
+    $("hideLog").addEventListener("click", () => panel.classList.remove("show"));
+
+    async function loadPlaylist() {
+      const url = urlEl.value.trim();
+      if (!url.startsWith("http")) { setStatus("Enter a valid YouTube playlist URL.", "error"); return; }
+
+      loadBtn.disabled = true;
+      setStatus('<span class="spinner"></span>Loading playlist…');
+      gridEl.innerHTML = ""; toolbar.classList.remove("show"); dock.classList.remove("show");
+      videos = []; selected.clear();
+
+      try {
+        const r = await fetch("/api/info", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        if (!r.ok) { setStatus((await r.json()).detail || "Could not load that URL.", "error"); return; }
+        const d = await r.json();
+        videos = d.videos || [];
+        if (!videos.length) { setStatus("No videos found at that URL.", "error"); return; }
+
+        playlistTitle = d.title || "";
+        ptitleEl.textContent = (d.type === "playlist" ? "📃 " : "🎵 ") + d.title;
+        renderGrid();
+        videos.forEach((_, i) => selected.add(i));
+        syncSelection();
+        toolbar.classList.add("show");
+        setStatus(`Loaded ${videos.length} video${videos.length === 1 ? "" : "s"}.`, "ok");
+      } catch (err) {
+        setStatus("Error: " + err.message, "error");
+      } finally {
+        loadBtn.disabled = false;
+      }
+    }
+
+    function renderGrid() {
+      gridEl.innerHTML = videos.map((v, i) => `
+        <div class="vcard" data-i="${i}">
+          <div class="thumb-wrap">
+            ${v.thumbnail ? `<img loading="lazy" src="${v.thumbnail}" alt="" />` : ""}
+            ${v.duration != null ? `<span class="dur">${fmtDur(v.duration)}</span>` : ""}
+            <div class="check">✓</div>
+          </div>
+          <div class="vtitle">${escapeHtml(v.title)}</div>
+        </div>`).join("");
+
+      gridEl.querySelectorAll(".vcard").forEach((card) => {
+        card.addEventListener("click", () => {
+          const i = +card.dataset.i;
+          if (selected.has(i)) selected.delete(i); else selected.add(i);
+          card.classList.toggle("sel", selected.has(i));
+          updateCount();
+        });
+      });
+    }
+    function syncSelection() {
+      gridEl.querySelectorAll(".vcard").forEach((c) => c.classList.toggle("sel", selected.has(+c.dataset.i)));
+      updateCount();
+    }
+    $("selAll").addEventListener("click", () => { videos.forEach((_, i) => selected.add(i)); syncSelection(); });
+    $("selNone").addEventListener("click", () => { selected.clear(); syncSelection(); });
+
+    dlBtn.addEventListener("click", startDownload);
+
+    async function startDownload() {
+      if (selected.size === 0) return;
+      const urls = [...selected].sort((a, b) => a - b).map((i) => videos[i].url);
+
+      dlBtn.disabled = true; loadBtn.disabled = true;
+      panel.classList.add("show");
+      logEl.innerHTML = ""; barFill.style.width = "0%";
+      // Reset any previous result / Save button.
+      saveBtn.style.display = "none";
+      if (lastObjUrl) { URL.revokeObjectURL(lastObjUrl); lastObjUrl = null; }
+      phaseEl.textContent = "Starting…";
+      logLine(`Requesting ${urls.length} video(s)…`);
+      setStatus("");
+
+      let jobId;
+      try {
+        const r = await fetch("/api/download", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ urls, bitrate: $("bitrate").value, name: playlistTitle }),
+        });
+        if (!r.ok) { logLine((await r.json()).detail || "Could not start.", "err"); resetButtons(); return; }
+        jobId = (await r.json()).job_id;
+      } catch (err) {
+        logLine("Error: " + err.message, "err"); resetButtons(); return;
+      }
+
+      // Live progress via Server-Sent Events (mirrors the server console).
+      es = new EventSource(`/api/progress/${jobId}`);
+      es.onmessage = (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.type === "log") {
+          const cls = d.msg && d.msg.startsWith("ERROR") ? "err"
+                    : d.msg && d.msg.startsWith("WARNING") ? "warn" : "";
+          logLine(d.msg, cls);
+        } else if (d.type === "progress") {
+          phaseEl.textContent = `Video ${d.index}/${d.total} · ${d.percent >= 0 ? d.percent + "%" : "…"}`;
+          // Overall bar = completed videos + fraction of the current one.
+          const frac = d.percent >= 0 ? d.percent / 100 : 0;
+          barFill.style.width = (((d.index - 1 + frac) / d.total) * 100).toFixed(1) + "%";
+        } else if (d.type === "done") {
+          barFill.style.width = "100%";
+          phaseEl.textContent = "Done";
+          logLine(d.msg, "ok");
+          if (d.failed) logLine(`${d.failed} video(s) could not be downloaded.`, "warn");
+          es.close();
+          fetchResult(jobId, d.filename);
+        } else if (d.type === "error") {
+          logLine(d.msg, "err");
+          setStatus(d.msg, "error");
+          es.close(); resetButtons();
+        }
+      };
+      es.onerror = () => { /* stream ends after done/error; ignore */ };
+    }
+
+    // Fetch the finished file and hand it to the browser as a normal
+    // in-memory (blob) download — no external download manager involved.
+    async function fetchResult(jobId, filename) {
+      try {
+        logLine("Preparing file…");
+        const r = await fetch(`/api/result/${jobId}`);
+        if (!r.ok) { logLine("Could not fetch the file.", "err"); resetButtons(); return; }
+        if (!filename) filename = "playlist_mp3.zip";
+        const blob = await r.blob();
+
+        // Keep the object URL around so the Save button still works after the
+        // auto-download (the server deletes its temp copy once fetched).
+        lastObjUrl = URL.createObjectURL(blob);
+        saveBtn.href = lastObjUrl;
+        saveBtn.download = filename;
+        saveBtn.textContent = "⬇ Save " + filename;
+        saveBtn.style.display = "block";
+
+        // Try to save automatically…
+        saveBtn.click();
+
+        // …and leave the button visible as a manual fallback (mobile browsers
+        // sometimes block the automatic click — a real tap always works).
+        logLine(`✓ Ready: ${filename}`, "ok");
+        logLine("If the download didn't start, tap the Save button below.");
+        setStatus(`✓ Ready: ${filename}`, "ok");
+      } catch (err) {
+        logLine("Error saving file: " + err.message, "err");
+      } finally {
+        resetButtons();
+      }
+    }
+
+    function resetButtons() { dlBtn.disabled = false; loadBtn.disabled = false; }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+      ));
+    }
+  </script>
+</body>
+</html>
