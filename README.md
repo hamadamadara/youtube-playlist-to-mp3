@@ -1,8 +1,8 @@
 # 🎵 YouTube Playlist → MP3
 
-A small self-hosted web app that turns a YouTube playlist into MP3s. Paste a
-playlist URL, pick the videos you want from a thumbnail grid, and download them
-as a single ZIP. Works from your phone on the same Wi-Fi.
+A small self-hosted web app that turns a YouTube playlist into MP3s **or MP4
+videos**. Paste a playlist URL, pick the videos you want from a thumbnail grid,
+and download them as a single ZIP. Works from your phone on the same Wi-Fi.
 
 ![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![Powered by](https://img.shields.io/badge/yt--dlp%20%2B%20ffmpeg-red)
@@ -15,8 +15,9 @@ as a single ZIP. Works from your phone on the same Wi-Fi.
 
 - Paste a playlist → see every video with its thumbnail, title, and duration
 - Check/uncheck the ones you want (all selected by default)
-- Choose quality: 128 / 192 / 256 / 320 kbps
-- Multiple videos → one ZIP named after the playlist; single video → an MP3
+- **Audio (MP3)** at 128–320 kbps, or **Video (MP4)** at Best / 1080p / 720p / 480p / 360p
+- MP4s use H.264 + AAC so they play on any phone or player
+- Multiple videos → one ZIP named after the playlist; single video → a single file
 - Live progress panel while it downloads and converts
 - Mobile-friendly and reachable from your phone over local Wi-Fi
 

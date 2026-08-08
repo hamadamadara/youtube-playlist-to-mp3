@@ -41,7 +41,18 @@ STATIC_INDEX = BASE_DIR / "index.html"
 
 ALLOWED_BITRATES = {"128", "192", "256", "320"}
 DEFAULT_BITRATE = "192"
+# Video: "best" or a max height. Anything else falls back to DEFAULT_RES.
+ALLOWED_RES = {"best", "2160", "1440", "1080", "720", "480", "360"}
+DEFAULT_RES = "best"
 MAX_SELECTION = 200
+
+# Extension -> Content-Type for single-file downloads.
+MEDIA_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+}
 
 # Player clients to try, in order. 'default' + 'android' both download reliably;
 # giving yt-dlp several candidates helps it route around 403s.
@@ -140,9 +151,9 @@ def _thumb_for(video_id: str | None) -> str | None:
     return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg" if video_id else None
 
 
-def _base_ydl_opts(bitrate: str) -> dict:
+def _common_opts() -> dict:
+    """yt-dlp options shared by audio and video downloads."""
     opts: dict = {
-        "format": "bestaudio/best",
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
@@ -150,16 +161,43 @@ def _base_ydl_opts(bitrate: str) -> dict:
         "retries": 5,
         "fragment_retries": 5,
         "extractor_args": {"youtube": {"player_client": PLAYER_CLIENTS}},
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": bitrate,
-            }
-        ],
     }
     if FFMPEG_DIR:
         opts["ffmpeg_location"] = FFMPEG_DIR
+    return opts
+
+
+def _audio_opts(bitrate: str) -> dict:
+    """Best audio, extracted to an MP3 at the given bitrate."""
+    opts = _common_opts()
+    opts["format"] = "bestaudio/best"
+    opts["postprocessors"] = [
+        {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": bitrate}
+    ]
+    return opts
+
+
+def _video_opts(resolution: str) -> dict:
+    """Best video+audio merged into an MP4, capped at `resolution` height.
+
+    Prefers H.264/AAC (ext=mp4/m4a) so the result plays everywhere; falls back
+    to whatever's available and lets ffmpeg merge into an .mp4 container.
+    """
+    opts = _common_opts()
+    if resolution == "best":
+        opts["format"] = (
+            "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/"  # H.264 + AAC: plays everywhere
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"            # any mp4 streams
+            "best[ext=mp4]/bestvideo+bestaudio/best"            # progressive / last resort
+        )
+    else:
+        r = resolution
+        opts["format"] = (
+            f"bestvideo[height<={r}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+            f"bestvideo[height<={r}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"best[height<={r}][ext=mp4]/best[height<={r}]/best"
+        )
+    opts["merge_output_format"] = "mp4"
     return opts
 
 
@@ -173,8 +211,9 @@ class InfoRequest(BaseModel):
 
 class DownloadRequest(BaseModel):
     urls: list[str]
-    bitrate: str = DEFAULT_BITRATE
-    name: str = ""  # playlist title, used to name the ZIP
+    fmt: str = "mp3"     # "mp3" (audio) or "mp4" (video)
+    quality: str = ""    # audio: bitrate in kbps; video: max height or "best"
+    name: str = ""       # playlist title, used to name the ZIP
 
 
 # --------------------------------------------------------------------------- #
@@ -202,19 +241,34 @@ class _Logger:
         self._emit("log", "ERROR: " + msg)
 
 
-def _run_job(job_id: str, urls: list[str], bitrate: str, name: str = "") -> None:
+def _run_job(job_id: str, urls: list[str], fmt: str, quality: str, name: str = "") -> None:
     job = JOBS[job_id]
     q: queue.Queue = job["queue"]
 
     def emit(kind: str, msg=None, **extra):
         q.put({"type": kind, "msg": msg, **extra})
 
+    # Resolve format-specific settings up front.
+    is_video = fmt == "mp4"
+    if is_video:
+        resolution = quality if quality in ALLOWED_RES else DEFAULT_RES
+        label = "video · " + ("best quality" if resolution == "best" else resolution + "p")
+        media_exts = {".mp4", ".mkv", ".webm"}
+        default_stem = "videos"
+        finish_msg = "Merging video + audio…"
+    else:
+        bitrate = quality if quality in ALLOWED_BITRATES else DEFAULT_BITRATE
+        label = f"audio · {bitrate} kbps MP3"
+        media_exts = {".mp3"}
+        default_stem = "playlist_mp3"
+        finish_msg = "Converting to MP3…"
+
     tmp = Path(tempfile.mkdtemp(prefix="yt2mp3_"))
     job["tmpdir"] = tmp
     total = len(urls)
     failed = 0
 
-    emit("log", f"Starting {total} download(s) at {bitrate} kbps.")
+    emit("log", f"Starting {total} download(s): {label}.")
 
     for i, url in enumerate(urls, 1):
         emit("log", f"[{i}/{total}] Fetching…")
@@ -235,9 +289,9 @@ def _run_job(job_id: str, urls: list[str], bitrate: str, name: str = "") -> None
                         "percent": pct, "title": state["title"],
                     })
             elif st == "finished":
-                emit("log", f"[{i}/{total}] Converting to MP3…")
+                emit("log", f"[{i}/{total}] {finish_msg}")
 
-        opts = _base_ydl_opts(bitrate)
+        opts = _video_opts(resolution) if is_video else _audio_opts(bitrate)
         opts["outtmpl"] = str(tmp / f"{i:03d} - %(title)s.%(ext)s")
         opts["progress_hooks"] = [progress_hook]
         opts["logger"] = _Logger(emit)
@@ -254,8 +308,10 @@ def _run_job(job_id: str, urls: list[str], bitrate: str, name: str = "") -> None
             failed += 1
             emit("log", f"[{i}/{total}] Failed: {exc}")
 
-    mp3_files = sorted(tmp.glob("*.mp3"))
-    if not mp3_files:
+    media_files = sorted(
+        p for p in tmp.iterdir() if p.is_file() and p.suffix.lower() in media_exts
+    )
+    if not media_files:
         # Nothing to serve — clean up immediately, don't leave temp files.
         shutil.rmtree(tmp, ignore_errors=True)
         job["tmpdir"] = None
@@ -264,19 +320,20 @@ def _run_job(job_id: str, urls: list[str], bitrate: str, name: str = "") -> None
         emit("error", "Nothing could be downloaded from the selection.")
         return
 
-    if len(mp3_files) == 1:
-        src = mp3_files[0]
+    if len(media_files) == 1:
+        src = media_files[0]
         stem = re.sub(r"^\d{3} - ", "", src.stem)
-        filename = _safe_filename(stem) + ".mp3"
+        suffix = src.suffix.lower()
+        filename = _safe_filename(stem) + suffix
         job["file_path"] = src
         job["filename"] = filename
-        job["media_type"] = "audio/mpeg"
+        job["media_type"] = MEDIA_TYPES.get(suffix, "application/octet-stream")
     else:
-        emit("log", f"Zipping {len(mp3_files)} file(s)…")
-        zip_stem = _safe_filename(name) if name.strip() else "playlist_mp3"
+        emit("log", f"Zipping {len(media_files)} file(s)…")
+        zip_stem = _safe_filename(name) if name.strip() else default_stem
         zip_path = tmp / (zip_stem + ".zip")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
-            for f in mp3_files:
+            for f in media_files:
                 zf.write(f, arcname=f.name)
         job["file_path"] = zip_path
         job["filename"] = zip_stem + ".zip"
@@ -285,7 +342,7 @@ def _run_job(job_id: str, urls: list[str], bitrate: str, name: str = "") -> None
     job["done"] = True
     job["done_at"] = time.time()
     emit("done", f"Ready: {job['filename']}",
-         filename=job["filename"], failed=failed, count=len(mp3_files))
+         filename=job["filename"], failed=failed, count=len(media_files))
 
 
 # --------------------------------------------------------------------------- #
@@ -362,7 +419,7 @@ def download(req: DownloadRequest) -> dict:
     if not FFMPEG_DIR and shutil.which("ffmpeg") is None:
         raise HTTPException(500, "ffmpeg was not found. Install it, then restart the app.")
 
-    bitrate = req.bitrate if req.bitrate in ALLOWED_BITRATES else DEFAULT_BITRATE
+    fmt = req.fmt if req.fmt in ("mp3", "mp4") else "mp3"
 
     job_id = uuid.uuid4().hex
     JOBS[job_id] = {
@@ -370,7 +427,7 @@ def download(req: DownloadRequest) -> dict:
         "file_path": None, "filename": None, "media_type": None, "tmpdir": None,
     }
     threading.Thread(
-        target=_run_job, args=(job_id, urls, bitrate, req.name), daemon=True
+        target=_run_job, args=(job_id, urls, fmt, req.quality, req.name), daemon=True
     ).start()
     return {"job_id": job_id}
 

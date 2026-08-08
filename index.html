@@ -82,8 +82,9 @@
     }
     .dock.show { display: block; }
     .dock .inner { max-width: 900px; margin-inline: auto; }
-    .dock .controls { display: flex; gap: 10px; align-items: center; }
-    .dock .controls .btn { flex: 1; }
+    .dock .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .dock .controls select { flex: 1 1 auto; min-width: 0; }
+    .dock .controls .btn { flex: 2 1 160px; }
 
     /* Progress panel (the "cmd window" mirror) */
     .panel { display: none; margin-bottom: 10px; }
@@ -143,12 +144,11 @@
         <a id="saveBtn" class="btn" href="#" style="display:none; text-align:center; text-decoration:none; margin-top:8px;">⬇ Save file</a>
       </div>
       <div class="controls">
-        <select id="bitrate" aria-label="Quality">
-          <option value="128">128 kbps</option>
-          <option value="192" selected>192 kbps</option>
-          <option value="256">256 kbps</option>
-          <option value="320">320 kbps</option>
+        <select id="fmt" aria-label="Format">
+          <option value="mp3" selected>Audio · MP3</option>
+          <option value="mp4">Video · MP4</option>
         </select>
+        <select id="quality" aria-label="Quality"></select>
         <button id="download" class="btn">Download selected</button>
       </div>
     </div>
@@ -161,6 +161,22 @@
     const countEl = $("count"), ptitleEl = $("ptitle"), dlBtn = $("download");
     const panel = $("panel"), logEl = $("log"), barFill = $("barFill"), phaseEl = $("phase");
     const saveBtn = $("saveBtn");
+    const fmtEl = $("fmt"), qualityEl = $("quality");
+
+    // Quality options depend on the chosen format.
+    const QUALITY_OPTS = {
+      mp3: [["128", "128 kbps"], ["192", "192 kbps"], ["256", "256 kbps"], ["320", "320 kbps"]],
+      mp4: [["best", "Best"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["360", "360p"]],
+    };
+    const DEFAULT_QUALITY = { mp3: "192", mp4: "best" };
+    function populateQuality() {
+      const f = fmtEl.value;
+      qualityEl.innerHTML = QUALITY_OPTS[f]
+        .map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+      qualityEl.value = DEFAULT_QUALITY[f];
+    }
+    fmtEl.addEventListener("change", populateQuality);
+    populateQuality();
 
     let videos = [];
     let playlistTitle = "";   // name of the loaded playlist (used for the ZIP filename)
@@ -272,7 +288,7 @@
       try {
         const r = await fetch("/api/download", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls, bitrate: $("bitrate").value, name: playlistTitle }),
+          body: JSON.stringify({ urls, fmt: fmtEl.value, quality: qualityEl.value, name: playlistTitle }),
         });
         if (!r.ok) { logLine((await r.json()).detail || "Could not start.", "err"); resetButtons(); return; }
         jobId = (await r.json()).job_id;
