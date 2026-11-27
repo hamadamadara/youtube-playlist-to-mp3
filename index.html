@@ -59,6 +59,9 @@
     }
     .vcard:active { transform: scale(.98); }
     .vcard.sel { border-color: var(--border-sel); background: var(--card-sel); }
+    .vcard.unavailable { cursor: not-allowed; opacity: .45; }
+    .vcard.unavailable:active { transform: none; }
+    .vcard.unavailable .check { display: none; }
     .thumb-wrap { position: relative; aspect-ratio: 16 / 9; background: #000; }
     .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.8); color: #fff; font-size: .72rem; padding: 1px 5px; border-radius: 4px; }
@@ -230,7 +233,7 @@
         playlistTitle = d.title || "";
         ptitleEl.textContent = (d.type === "playlist" ? "📃 " : "🎵 ") + d.title;
         renderGrid();
-        videos.forEach((_, i) => selected.add(i));
+        videos.forEach((v, i) => { if (v.available !== false) selected.add(i); });
         syncSelection();
         toolbar.classList.add("show");
         setStatus(`Loaded ${videos.length} video${videos.length === 1 ? "" : "s"}.`, "ok");
@@ -243,7 +246,7 @@
 
     function renderGrid() {
       gridEl.innerHTML = videos.map((v, i) => `
-        <div class="vcard" data-i="${i}">
+        <div class="vcard${v.available === false ? " unavailable" : ""}" data-i="${i}">
           <div class="thumb-wrap">
             ${v.thumbnail ? `<img loading="lazy" src="${v.thumbnail}" alt="" />` : ""}
             ${v.duration != null ? `<span class="dur">${fmtDur(v.duration)}</span>` : ""}
@@ -253,8 +256,9 @@
         </div>`).join("");
 
       gridEl.querySelectorAll(".vcard").forEach((card) => {
+        const i = +card.dataset.i;
+        if (videos[i].available === false) return;  // can't select blocked items
         card.addEventListener("click", () => {
-          const i = +card.dataset.i;
           if (selected.has(i)) selected.delete(i); else selected.add(i);
           card.classList.toggle("sel", selected.has(i));
           updateCount();
@@ -265,7 +269,7 @@
       gridEl.querySelectorAll(".vcard").forEach((c) => c.classList.toggle("sel", selected.has(+c.dataset.i)));
       updateCount();
     }
-    $("selAll").addEventListener("click", () => { videos.forEach((_, i) => selected.add(i)); syncSelection(); });
+    $("selAll").addEventListener("click", () => { videos.forEach((v, i) => { if (v.available !== false) selected.add(i); }); syncSelection(); });
     $("selNone").addEventListener("click", () => { selected.clear(); syncSelection(); });
 
     dlBtn.addEventListener("click", startDownload);

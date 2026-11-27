@@ -15,6 +15,7 @@ so you can open it from your phone on the same Wi-Fi.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shutil
@@ -57,6 +58,27 @@ MEDIA_TYPES = {
 # Player clients to try, in order. 'default' + 'android' both download reliably;
 # giving yt-dlp several candidates helps it route around 403s.
 PLAYER_CLIENTS = ["default", "android"]
+
+# Optional cookies so content *your* logged-in account can legitimately view
+# (age-restricted, members-only, your own private uploads, some region cases)
+# can be downloaded — the same mechanism third-party downloaders rely on.
+#   YT2MP3_COOKIES_BROWSER=chrome   -> pull cookies live from that browser
+#       (optionally "chrome:Profile 1" to pick a profile)
+#   YT2MP3_COOKIES_FILE=cookies.txt -> use an exported Netscape cookies file
+# This does NOT grant access to anything your account can't already see.
+COOKIES_BROWSER = os.environ.get("YT2MP3_COOKIES_BROWSER", "").strip()
+COOKIES_FILE = os.environ.get("YT2MP3_COOKIES_FILE", "").strip()
+
+
+def _apply_auth_opts(opts: dict) -> dict:
+    """Add geo-bypass and, if configured, cookie-based auth to yt-dlp opts."""
+    opts["geo_bypass"] = True  # route around region locks where possible
+    if COOKIES_BROWSER:
+        name, _, profile = COOKIES_BROWSER.partition(":")
+        opts["cookiesfrombrowser"] = (name, profile or None, None, None)
+    elif COOKIES_FILE:
+        opts["cookiefile"] = COOKIES_FILE
+    return opts
 
 
 def _find_ffmpeg() -> str | None:
@@ -164,7 +186,7 @@ def _common_opts() -> dict:
     }
     if FFMPEG_DIR:
         opts["ffmpeg_location"] = FFMPEG_DIR
-    return opts
+    return _apply_auth_opts(opts)
 
 
 def _audio_opts(bitrate: str) -> dict:
@@ -365,12 +387,12 @@ def info(req: InfoRequest) -> dict:
     if not url:
         raise HTTPException(400, "No URL provided.")
 
-    opts = {
+    opts = _apply_auth_opts({
         "quiet": True,
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
-    }
+    })
     try:
         with YoutubeDL(opts) as ydl:
             data = ydl.extract_info(url, download=False)
@@ -389,9 +411,15 @@ def info(req: InfoRequest) -> dict:
             u = e.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else None)
             if not u:
                 continue
+            # Flat extraction leaves private/deleted/blocked items with a null
+            # title. Give them a readable label and flag availability so the UI
+            # can gray them out instead of rendering a literal "null".
+            title = e.get("title")
+            available = title is not None
             videos.append({
                 "id": vid, "url": u,
-                "title": e.get("title", "Unknown"),
+                "title": title or "[Unavailable — private, deleted, or blocked]",
+                "available": available,
                 "duration": e.get("duration"),
                 "thumbnail": e.get("thumbnail") or _thumb_for(vid),
             })

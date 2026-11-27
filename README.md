@@ -45,6 +45,22 @@ On your phone:  http://192.168.x.x:8765
 
 Paste a playlist URL, pick your tracks, and hit **Download selected**.
 
+## Restricted videos
+
+Region-locked videos are retried automatically (geo-bypass). For **age-restricted,
+members-only, or your own private uploads**, point the app at a logged-in browser
+session so it downloads only what that account can already watch:
+
+```bash
+# Windows (PowerShell)
+$env:YT2MP3_COOKIES_BROWSER="chrome"   # or edge / firefox / brave
+python app.py
+```
+
+Or use an exported cookies.txt: `YT2MP3_COOKIES_FILE=cookies.txt`. Truly private
+or deleted videos (ones your account can't view) stay greyed out and can't be
+selected — that's a YouTube access control, not a bug.
+
 ## Notes
 
 - Built with FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [ffmpeg](https://ffmpeg.org/).
